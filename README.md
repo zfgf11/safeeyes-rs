@@ -149,6 +149,8 @@ Or from a local checkout:
 brew tap zfgf11/safeeyes-rs "$PWD" && brew install zfgf11/safeeyes-rs/safeeyes-rs && brew services start safeeyes-rs
 ```
 
+*(On Homebrew 7+, run `brew trust zfgf11/safeeyes-rs` before `brew install` if Homebrew asks to trust third-party taps.)*
+
 ## Configuration
 
 On first launch, `safeeyes-rs` creates the default configuration and starter Focus Modes:
