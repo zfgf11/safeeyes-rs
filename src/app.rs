@@ -654,7 +654,11 @@ mod platform_linux {
         });
 
         let code = app.run();
-        ExitCode::from(u8::try_from(code.value()).unwrap_or(1))
+        if code == glib::ExitCode::SUCCESS {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        }
     }
 
     fn start_application(app: &Application) {
