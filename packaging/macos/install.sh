@@ -3,7 +3,7 @@ set -euo pipefail
 
 LABEL="io.github.zfgf11.safeeyes_rs"
 DEFAULT_REPO="https://github.com/zfgf11/safeeyes-rs.git"
-DEFAULT_BRANCH="macos"
+DEFAULT_BRANCH="main"
 PLIST_PATH="$HOME/Library/LaunchAgents/${LABEL}.plist"
 LOG_PATH="$HOME/Library/Logs/safeeyes-rs.log"
 
@@ -16,7 +16,7 @@ Install or uninstall safeeyes-rs on macOS (binary + LaunchAgent service).
 
 Usage:
   ./packaging/macos/install.sh [OPTIONS]
-  curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/macos/packaging/macos/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/main/packaging/macos/install.sh | bash
 
 Options:
   --no-service    Install the binary via Cargo without registering the LaunchAgent
@@ -25,7 +25,7 @@ Options:
 
 Environment overrides (when installing remotely):
   SAFEEYES_REPO   Git URL to install from (default: https://github.com/zfgf11/safeeyes-rs.git)
-  SAFEEYES_BRANCH Git branch to install from (default: macos)
+  SAFEEYES_BRANCH Git branch to install from (default: main)
 EOF
 }
 

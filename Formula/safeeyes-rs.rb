@@ -3,10 +3,10 @@ class SafeeyesRs < Formula
   homepage "https://safeeyes-rs.zfgf.uk/"
   # Switch to a tagged release tarball + sha256 once macOS support is tagged in a release.
   url "https://github.com/zfgf11/safeeyes-rs.git",
-      branch: "macos"
-  version "0.2.0-macos"
+      branch: "main"
+  version "0.2.0"
   license "MIT"
-  head "https://github.com/zfgf11/safeeyes-rs.git", branch: "macos"
+  head "https://github.com/zfgf11/safeeyes-rs.git", branch: "main"
 
   depends_on "rust" => :build
   depends_on :macos

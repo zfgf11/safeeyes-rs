@@ -106,7 +106,7 @@ cargo install --path .
 
 ### macOS (Native AppKit Port)
 
-On macOS (`macos` branch), `safeeyes-rs` builds with zero GTK/X11/Homebrew dependencies using native AppKit, CoreGraphics, and IOKit:
+On macOS, `safeeyes-rs` builds with zero GTK/X11/Homebrew dependencies using native AppKit, CoreGraphics, and IOKit:
 
 - **Menu Bar Extra (`NSStatusBar` / `NSMenu`):** Native SF Symbol eye icon with the full menu (Enable/Disable, timed disable, Focus Modes, Smart Pause / Strict mode, Preferences, Quit).
 - **Native Fullscreen Overlay (`NSWindow` at screen-saver level):** Spans all displays and Spaces (including fullscreen apps) with a frosted `NSVisualEffectView`, tabular-num countdown, top-right **Lock screen now**, bottom **Snooze** & **Skip**, and `Esc` shortcut.
@@ -124,7 +124,7 @@ cargo run --release
 Builds via Cargo, installs `safeeyes-rs`, and starts a `launchd` user LaunchAgent (`~/Library/LaunchAgents/io.github.zfgf11.safeeyes_rs.plist`) so it starts automatically on login:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/macos/packaging/macos/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/main/packaging/macos/install.sh | bash
 ```
 
 From a local checkout, or to uninstall:
@@ -132,7 +132,7 @@ From a local checkout, or to uninstall:
 ```bash
 ./packaging/macos/install.sh
 # or uninstall binary + LaunchAgent:
-curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/macos/packaging/macos/install.sh | bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/main/packaging/macos/install.sh | bash -s -- --uninstall
 ```
 
 #### Homebrew Formula (`brew services`)
@@ -140,7 +140,7 @@ curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/macos/packaging/
 Install from this repository's [Formula/safeeyes-rs.rb](Formula/safeeyes-rs.rb) and manage it with `brew services`:
 
 ```bash
-brew tap zfgf11/safeeyes-rs https://github.com/zfgf11/safeeyes-rs.git && git -C "$(brew --repo zfgf11/safeeyes-rs)" checkout macos && brew install zfgf11/safeeyes-rs/safeeyes-rs && brew services start safeeyes-rs
+brew tap zfgf11/safeeyes-rs https://github.com/zfgf11/safeeyes-rs.git && brew trust zfgf11/safeeyes-rs && brew install zfgf11/safeeyes-rs/safeeyes-rs && brew services start safeeyes-rs
 ```
 
 Or from a local checkout:
