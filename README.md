@@ -104,6 +104,53 @@ cargo install --path .
 
 > **GNOME Note:** For the system tray icon to appear on GNOME, ensure the *AppIndicator and KStatusNotifierItem Support* extension is enabled.
 
+### macOS (Native AppKit Port)
+
+On macOS, `safeeyes-rs` builds with zero GTK/X11/Homebrew dependencies using native AppKit, CoreGraphics, and IOKit:
+
+- **Menu Bar Extra (`NSStatusBar` / `NSMenu`):** Native SF Symbol eye icon with the full menu (Enable/Disable, timed disable, Focus Modes, Smart Pause / Strict mode, Preferences, Quit).
+- **Native Fullscreen Overlay (`NSWindow` at screen-saver level):** Spans all displays and Spaces (including fullscreen apps) with a frosted `NSVisualEffectView`, tabular-num countdown, top-right **Lock screen now**, bottom **Snooze** & **Skip**, and `Esc` shortcut.
+- **Smart Pause & Session Integration:** `CoreGraphics` input idle time, `IOKit` display sleep inhibitor awareness (respecting video/media playback), `NSWorkspace` sleep/wake & screen lock/unlock listeners, and native `NSSound` chimes.
+
+Build and run on macOS (Apple Silicon or Intel):
+
+```bash
+cargo build --release
+cargo run --release
+```
+
+#### One-Liner Install + LaunchAgent Service (macOS)
+
+Builds via Cargo, installs `safeeyes-rs`, and starts a `launchd` user LaunchAgent (`~/Library/LaunchAgents/io.github.zfgf11.safeeyes_rs.plist`) so it starts automatically on login:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/main/packaging/macos/install.sh | bash
+```
+
+From a local checkout, or to uninstall:
+
+```bash
+./packaging/macos/install.sh
+# or uninstall binary + LaunchAgent:
+curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/main/packaging/macos/install.sh | bash -s -- --uninstall
+```
+
+#### Homebrew Formula (`brew services`)
+
+Install from this repository's [Formula/safeeyes-rs.rb](Formula/safeeyes-rs.rb) and manage it with `brew services`:
+
+```bash
+brew tap zfgf11/safeeyes-rs https://github.com/zfgf11/safeeyes-rs.git && brew trust zfgf11/safeeyes-rs && brew install zfgf11/safeeyes-rs/safeeyes-rs && brew services start safeeyes-rs
+```
+
+Or from a local checkout:
+
+```bash
+brew tap zfgf11/safeeyes-rs "$PWD" && brew install zfgf11/safeeyes-rs/safeeyes-rs && brew services start safeeyes-rs
+```
+
+*(On Homebrew 7+, run `brew trust zfgf11/safeeyes-rs` before `brew install` if Homebrew asks to trust third-party taps.)*
+
 ## Configuration
 
 On first launch, `safeeyes-rs` creates the default configuration and starter Focus Modes:

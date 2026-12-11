@@ -11,15 +11,9 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use tracing::{debug, info, warn};
 
 use crate::core::scheduler::BreakPlan;
+pub use crate::ui::OverlayAction;
 
 const OVERLAY_CSS: &str = include_str!("style.css");
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OverlayAction {
-    SkipBreak,
-    SnoozeBreak,
-    LockScreen,
-}
 
 struct MonitorOverlay {
     window: ApplicationWindow,

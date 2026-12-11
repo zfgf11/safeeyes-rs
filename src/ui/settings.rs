@@ -10,14 +10,7 @@ use gtk4::{
 };
 
 use crate::core::config::{Config, FocusProfile, TimerMode};
-
-#[derive(Debug, Clone)]
-pub enum SettingsAction {
-    Save { profile_id: String, config: Config },
-    SwitchProfile(String),
-    CreateProfile { name: String, config: Config },
-    DeleteProfile(String),
-}
+pub use crate::ui::SettingsAction;
 
 struct SettingsSession {
     window: ApplicationWindow,
