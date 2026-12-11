@@ -6,15 +6,14 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBezelStyle, NSBorderType, NSBox, NSBoxType, NSButton,
-    NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSFontWeightSemibold,
-    NSLayoutAttribute, NSPopUpButton, NSScrollView, NSStackView, NSTextAlignment, NSTextField,
-    NSTextView, NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowDelegate,
-    NSWindowStyleMask,
+    NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBezelStyle, NSBorderType,
+    NSBox, NSBoxType, NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont,
+    NSFontWeightSemibold, NSLayoutAttribute, NSLayoutConstraintOrientation, NSPopUpButton,
+    NSScrollView, NSStackView, NSTextAlignment, NSTextField, NSTextView, NSTitlePosition,
+    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSEdgeInsets, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
-    ns_string,
+    NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, ns_string,
 };
 use tracing::warn;
 
@@ -146,7 +145,10 @@ impl SettingsWidgets {
     fn apply_config(&self, cfg: &Config) {
         set_u64(&self.interval_mins, cfg.short_break_interval_minutes);
         set_u64(&self.short_secs, cfg.short_break_duration_seconds);
-        set_u64(&self.short_before_long, u64::from(cfg.short_breaks_before_long));
+        set_u64(
+            &self.short_before_long,
+            u64::from(cfg.short_breaks_before_long),
+        );
         set_u64(&self.long_secs, cfg.long_break_duration_seconds);
         set_u64(&self.pre_break_secs, cfg.pre_break_warning_seconds);
         set_u64(&self.max_skips, u64::from(cfg.max_skips));
@@ -174,9 +176,12 @@ impl SettingsWidgets {
             read_u64(&self.interval_mins, base.short_break_interval_minutes, 1, 240);
         cfg.short_break_duration_seconds =
             read_u64(&self.short_secs, base.short_break_duration_seconds, 1, 600);
-        cfg.short_breaks_before_long =
-            read_u64(&self.short_before_long, u64::from(base.short_breaks_before_long), 0, 20)
-                as u32;
+        cfg.short_breaks_before_long = read_u64(
+            &self.short_before_long,
+            u64::from(base.short_breaks_before_long),
+            0,
+            20,
+        ) as u32;
         cfg.long_break_duration_seconds =
             read_u64(&self.long_secs, base.long_break_duration_seconds, 1, 1800);
         cfg.pre_break_warning_seconds =
@@ -203,10 +208,11 @@ impl SettingsWidgets {
 
 struct SettingsSession {
     window: Retained<NSWindow>,
+    doc_view: Retained<FlippedView>,
     widgets: SettingsWidgets,
     profile_dropdown: Retained<NSPopUpButton>,
     delete_btn: Retained<NSButton>,
-    new_profile_row: Retained<NSStackView>,
+    new_profile_row: Retained<NSView>,
     new_name_entry: Retained<NSTextField>,
     profile_feedback: Retained<NSTextField>,
     profiles: RefCell<Vec<FocusProfile>>,
@@ -247,6 +253,7 @@ impl SettingsWindowManager {
 
         if let Some(existing) = self.session.borrow().as_ref().cloned() {
             Self::apply_session_state(&existing, profiles, active_id, current);
+            layout_and_scroll_top(&existing);
             existing.window.makeKeyAndOrderFront(None);
             return;
         }
@@ -260,6 +267,7 @@ impl SettingsWindowManager {
             &self.session,
         );
         *self.session.borrow_mut() = Some(Rc::clone(&session));
+        layout_and_scroll_top(&session);
         session.window.center();
         session.window.makeKeyAndOrderFront(None);
     }
@@ -327,6 +335,13 @@ impl Default for SettingsWindowManager {
     }
 }
 
+fn layout_and_scroll_top(session: &SettingsSession) {
+    if let Some(cv) = session.window.contentView() {
+        cv.layoutSubtreeIfNeeded();
+    }
+    session.doc_view.scrollPoint(NSPoint::new(0.0, 0.0));
+}
+
 fn build_settings_window(
     mtm: MainThreadMarker,
     profiles: &[FocusProfile],
@@ -335,7 +350,7 @@ fn build_settings_window(
     action_tx: &Sender<SettingsAction>,
     slot: &Rc<RefCell<Option<Rc<SettingsSession>>>>,
 ) -> Rc<SettingsSession> {
-    let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(560.0, 680.0));
+    let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(560.0, 700.0));
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
@@ -351,14 +366,14 @@ fn build_settings_window(
     };
     unsafe { window.setReleasedWhenClosed(false) };
     window.setTitle(ns_string!("SafeEyes Preferences"));
-    window.setMinSize(NSSize::new(480.0, 480.0));
+    window.setMinSize(NSSize::new(500.0, 480.0));
 
     let delegate = SettingsWindowDelegate::new(mtm, Rc::downgrade(slot));
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
     let content_view = window.contentView();
 
-    let scroll_view = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), ZERO_RECT);
+    let scroll_view = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect);
     scroll_view.setHasVerticalScroller(true);
     scroll_view.setDrawsBackground(false);
     scroll_view.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -369,62 +384,170 @@ fn build_settings_window(
     let stack = NSStackView::new(mtm);
     stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     stack.setAlignment(NSLayoutAttribute::Leading);
-    stack.setSpacing(16.0);
-    stack.setEdgeInsets(NSEdgeInsets {
-        top: 18.0,
-        left: 20.0,
-        bottom: 18.0,
-        right: 20.0,
-    });
+    stack.setSpacing(14.0);
     stack.setTranslatesAutoresizingMaskIntoConstraints(false);
 
     // Focus Mode section
     let focus_inner = add_section(mtm, &stack, "Focus Mode");
-    let profile_row = NSStackView::new(mtm);
-    profile_row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    profile_row.setAlignment(NSLayoutAttribute::CenterY);
-    profile_row.setSpacing(8.0);
+    let profile_row = NSView::initWithFrame(NSView::alloc(mtm), ZERO_RECT);
     profile_row.setTranslatesAutoresizingMaskIntoConstraints(false);
 
     let profile_dropdown =
         NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), ZERO_RECT, false);
     profile_dropdown.setTranslatesAutoresizingMaskIntoConstraints(false);
+    profile_dropdown.setContentHuggingPriority_forOrientation(
+        200.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    profile_dropdown.setContentCompressionResistancePriority_forOrientation(
+        250.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+
     let new_btn = make_button(mtm, "New", "");
+    new_btn.setTranslatesAutoresizingMaskIntoConstraints(false);
+    new_btn.setContentHuggingPriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    new_btn.setContentCompressionResistancePriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+
     let delete_btn = make_button(mtm, "Delete", "");
-    profile_row.addArrangedSubview(&profile_dropdown);
-    profile_row.addArrangedSubview(&new_btn);
-    profile_row.addArrangedSubview(&delete_btn);
-    focus_inner.addArrangedSubview(&profile_row);
+    delete_btn.setTranslatesAutoresizingMaskIntoConstraints(false);
+    delete_btn.setContentHuggingPriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    delete_btn.setContentCompressionResistancePriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+
+    profile_row.addSubview(&profile_dropdown);
+    profile_row.addSubview(&new_btn);
+    profile_row.addSubview(&delete_btn);
     profile_row
-        .widthAnchor()
-        .constraintEqualToAnchor(&focus_inner.widthAnchor())
+        .heightAnchor()
+        .constraintGreaterThanOrEqualToConstant(28.0)
+        .setActive(true);
+    profile_dropdown
+        .leadingAnchor()
+        .constraintEqualToAnchor(&profile_row.leadingAnchor())
+        .setActive(true);
+    profile_dropdown
+        .centerYAnchor()
+        .constraintEqualToAnchor(&profile_row.centerYAnchor())
+        .setActive(true);
+    profile_dropdown
+        .trailingAnchor()
+        .constraintEqualToAnchor_constant(&new_btn.leadingAnchor(), -8.0)
+        .setActive(true);
+    new_btn
+        .centerYAnchor()
+        .constraintEqualToAnchor(&profile_row.centerYAnchor())
+        .setActive(true);
+    new_btn
+        .trailingAnchor()
+        .constraintEqualToAnchor_constant(&delete_btn.leadingAnchor(), -8.0)
+        .setActive(true);
+    delete_btn
+        .centerYAnchor()
+        .constraintEqualToAnchor(&profile_row.centerYAnchor())
+        .setActive(true);
+    delete_btn
+        .trailingAnchor()
+        .constraintEqualToAnchor(&profile_row.trailingAnchor())
         .setActive(true);
 
-    let new_profile_row = NSStackView::new(mtm);
-    new_profile_row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    new_profile_row.setAlignment(NSLayoutAttribute::CenterY);
-    new_profile_row.setSpacing(8.0);
+    focus_inner.addArrangedSubview(&profile_row);
+    pin_horizontal(&profile_row, &focus_inner);
+
+    let new_profile_row = NSView::initWithFrame(NSView::alloc(mtm), ZERO_RECT);
     new_profile_row.setHidden(true);
     new_profile_row.setTranslatesAutoresizingMaskIntoConstraints(false);
 
     let new_name_entry = NSTextField::initWithFrame(NSTextField::alloc(mtm), ZERO_RECT);
     new_name_entry.setPlaceholderString(Some(ns_string!("Mode name (e.g. Deep Work)")));
     new_name_entry.setTranslatesAutoresizingMaskIntoConstraints(false);
+    new_name_entry.setContentHuggingPriority_forOrientation(
+        200.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    new_name_entry.setContentCompressionResistancePriority_forOrientation(
+        250.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+
     let create_confirm_btn = make_button(mtm, "Create", "");
+    create_confirm_btn.setTranslatesAutoresizingMaskIntoConstraints(false);
+    create_confirm_btn.setContentHuggingPriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    create_confirm_btn.setContentCompressionResistancePriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+
     let create_cancel_btn = make_button(mtm, "Cancel", "");
-    new_profile_row.addArrangedSubview(&new_name_entry);
-    new_profile_row.addArrangedSubview(&create_confirm_btn);
-    new_profile_row.addArrangedSubview(&create_cancel_btn);
-    focus_inner.addArrangedSubview(&new_profile_row);
+    create_cancel_btn.setTranslatesAutoresizingMaskIntoConstraints(false);
+    create_cancel_btn.setContentHuggingPriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    create_cancel_btn.setContentCompressionResistancePriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+
+    new_profile_row.addSubview(&new_name_entry);
+    new_profile_row.addSubview(&create_confirm_btn);
+    new_profile_row.addSubview(&create_cancel_btn);
     new_profile_row
-        .widthAnchor()
-        .constraintEqualToAnchor(&focus_inner.widthAnchor())
+        .heightAnchor()
+        .constraintEqualToConstant(28.0)
         .setActive(true);
+    new_name_entry
+        .leadingAnchor()
+        .constraintEqualToAnchor(&new_profile_row.leadingAnchor())
+        .setActive(true);
+    new_name_entry
+        .centerYAnchor()
+        .constraintEqualToAnchor(&new_profile_row.centerYAnchor())
+        .setActive(true);
+    new_name_entry
+        .trailingAnchor()
+        .constraintEqualToAnchor_constant(&create_confirm_btn.leadingAnchor(), -8.0)
+        .setActive(true);
+    create_confirm_btn
+        .centerYAnchor()
+        .constraintEqualToAnchor(&new_profile_row.centerYAnchor())
+        .setActive(true);
+    create_confirm_btn
+        .trailingAnchor()
+        .constraintEqualToAnchor_constant(&create_cancel_btn.leadingAnchor(), -8.0)
+        .setActive(true);
+    create_cancel_btn
+        .centerYAnchor()
+        .constraintEqualToAnchor(&new_profile_row.centerYAnchor())
+        .setActive(true);
+    create_cancel_btn
+        .trailingAnchor()
+        .constraintEqualToAnchor(&new_profile_row.trailingAnchor())
+        .setActive(true);
+
+    focus_inner.addArrangedSubview(&new_profile_row);
+    pin_horizontal(&new_profile_row, &focus_inner);
 
     let profile_feedback = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
     profile_feedback.setTextColor(Some(&NSColor::systemRedColor()));
     profile_feedback.setHidden(true);
+    profile_feedback.setTranslatesAutoresizingMaskIntoConstraints(false);
     focus_inner.addArrangedSubview(&profile_feedback);
+    pin_horizontal(&profile_feedback, &focus_inner);
 
     // Breaks & Timing section
     let breaks_inner = add_section(mtm, &stack, "Breaks & Timing");
@@ -475,8 +598,13 @@ fn build_settings_window(
     let idle_inner = add_section(mtm, &stack, "Idle & Timer Mode");
     let timer_mode =
         NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), ZERO_RECT, false);
+    timer_mode.setTranslatesAutoresizingMaskIntoConstraints(false);
     timer_mode.addItemWithTitle(ns_string!("Smart Pause (idle-aware)"));
     timer_mode.addItemWithTitle(ns_string!("Strict (fixed interval)"));
+    timer_mode
+        .widthAnchor()
+        .constraintGreaterThanOrEqualToConstant(210.0)
+        .setActive(true);
     add_labeled_row(
         mtm,
         &idle_inner,
@@ -499,8 +627,14 @@ fn build_settings_window(
 
     // Audio section
     let audio_inner = add_section(mtm, &stack, "Audio");
-    let enable_sound =
-        unsafe { NSButton::checkboxWithTitle_target_action(ns_string!("Play break chimes"), None, None, mtm) };
+    let enable_sound = unsafe {
+        NSButton::checkboxWithTitle_target_action(
+            ns_string!("Play break chimes"),
+            None,
+            None,
+            mtm,
+        )
+    };
     audio_inner.addArrangedSubview(&enable_sound);
 
     // Exercises section
@@ -511,19 +645,19 @@ fn build_settings_window(
     doc_view.addSubview(&stack);
     stack
         .topAnchor()
-        .constraintEqualToAnchor(&doc_view.topAnchor())
+        .constraintEqualToAnchor_constant(&doc_view.topAnchor(), 18.0)
         .setActive(true);
     stack
         .bottomAnchor()
-        .constraintEqualToAnchor(&doc_view.bottomAnchor())
+        .constraintEqualToAnchor_constant(&doc_view.bottomAnchor(), -18.0)
         .setActive(true);
     stack
         .leadingAnchor()
-        .constraintEqualToAnchor(&doc_view.leadingAnchor())
+        .constraintEqualToAnchor_constant(&doc_view.leadingAnchor(), 20.0)
         .setActive(true);
     stack
         .trailingAnchor()
-        .constraintEqualToAnchor(&doc_view.trailingAnchor())
+        .constraintEqualToAnchor_constant(&doc_view.trailingAnchor(), -20.0)
         .setActive(true);
 
     scroll_view.setDocumentView(Some(&doc_view));
@@ -532,33 +666,57 @@ fn build_settings_window(
         .constraintEqualToAnchor(&scroll_view.contentView().widthAnchor())
         .setActive(true);
 
+    let separator = NSBox::initWithFrame(NSBox::alloc(mtm), ZERO_RECT);
+    separator.setBoxType(NSBoxType::Separator);
+    separator.setTranslatesAutoresizingMaskIntoConstraints(false);
+
     // Footer bar
-    let footer = NSStackView::new(mtm);
-    footer.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    footer.setAlignment(NSLayoutAttribute::CenterY);
-    footer.setSpacing(10.0);
-    footer.setEdgeInsets(NSEdgeInsets {
-        top: 10.0,
-        left: 20.0,
-        bottom: 14.0,
-        right: 20.0,
-    });
+    let footer = NSView::initWithFrame(NSView::alloc(mtm), ZERO_RECT);
     footer.setTranslatesAutoresizingMaskIntoConstraints(false);
+    footer
+        .heightAnchor()
+        .constraintEqualToConstant(52.0)
+        .setActive(true);
 
     let reset_btn = make_button(mtm, "Reset Defaults", "");
-    let spacer = NSView::initWithFrame(NSView::alloc(mtm), ZERO_RECT);
-    spacer.setTranslatesAutoresizingMaskIntoConstraints(false);
+    reset_btn.setTranslatesAutoresizingMaskIntoConstraints(false);
     let cancel_btn = make_button(mtm, "Cancel", "\x1b");
+    cancel_btn.setTranslatesAutoresizingMaskIntoConstraints(false);
     let save_btn = make_button(mtm, "Save", "\r");
+    save_btn.setTranslatesAutoresizingMaskIntoConstraints(false);
     save_btn.setBezelColor(Some(&NSColor::controlAccentColor()));
 
-    footer.addArrangedSubview(&reset_btn);
-    footer.addArrangedSubview(&spacer);
-    footer.addArrangedSubview(&cancel_btn);
-    footer.addArrangedSubview(&save_btn);
+    footer.addSubview(&reset_btn);
+    footer.addSubview(&cancel_btn);
+    footer.addSubview(&save_btn);
+    reset_btn
+        .leadingAnchor()
+        .constraintEqualToAnchor_constant(&footer.leadingAnchor(), 20.0)
+        .setActive(true);
+    reset_btn
+        .centerYAnchor()
+        .constraintEqualToAnchor(&footer.centerYAnchor())
+        .setActive(true);
+    save_btn
+        .trailingAnchor()
+        .constraintEqualToAnchor_constant(&footer.trailingAnchor(), -20.0)
+        .setActive(true);
+    save_btn
+        .centerYAnchor()
+        .constraintEqualToAnchor(&footer.centerYAnchor())
+        .setActive(true);
+    cancel_btn
+        .trailingAnchor()
+        .constraintEqualToAnchor_constant(&save_btn.leadingAnchor(), -10.0)
+        .setActive(true);
+    cancel_btn
+        .centerYAnchor()
+        .constraintEqualToAnchor(&footer.centerYAnchor())
+        .setActive(true);
 
     if let Some(cv) = content_view {
         cv.addSubview(&scroll_view);
+        cv.addSubview(&separator);
         cv.addSubview(&footer);
 
         scroll_view
@@ -574,6 +732,19 @@ fn build_settings_window(
             .constraintEqualToAnchor(&cv.trailingAnchor())
             .setActive(true);
         scroll_view
+            .bottomAnchor()
+            .constraintEqualToAnchor(&separator.topAnchor())
+            .setActive(true);
+
+        separator
+            .leadingAnchor()
+            .constraintEqualToAnchor(&cv.leadingAnchor())
+            .setActive(true);
+        separator
+            .trailingAnchor()
+            .constraintEqualToAnchor(&cv.trailingAnchor())
+            .setActive(true);
+        separator
             .bottomAnchor()
             .constraintEqualToAnchor(&footer.topAnchor())
             .setActive(true);
@@ -610,6 +781,7 @@ fn build_settings_window(
 
     let session = Rc::new(SettingsSession {
         window,
+        doc_view,
         widgets,
         profile_dropdown: profile_dropdown.clone(),
         delete_btn: delete_btn.clone(),
@@ -721,11 +893,7 @@ fn wire_control(
     targets.push(target);
 }
 
-fn handle_control_event(
-    s: &SettingsSession,
-    tx: &Sender<SettingsAction>,
-    event: ControlEvent,
-) {
+fn handle_control_event(s: &SettingsSession, tx: &Sender<SettingsAction>, event: ControlEvent) {
     match event {
         ControlEvent::ProfileChanged => {
             if s.suppress_dropdown.get() {
@@ -789,24 +957,64 @@ fn add_section(mtm: MainThreadMarker, parent: &NSStackView, title: &str) -> Reta
     })));
     parent.addArrangedSubview(&heading);
 
-    let box_view = NSBox::initWithFrame(NSBox::alloc(mtm), ZERO_RECT);
-    box_view.setBoxType(NSBoxType::Primary);
-    box_view.setTitlePosition(objc2_app_kit::NSTitlePosition::NoTitle);
-    box_view.setContentViewMargins(NSSize::new(12.0, 10.0));
-    box_view.setTranslatesAutoresizingMaskIntoConstraints(false);
+    let card = NSBox::initWithFrame(NSBox::alloc(mtm), ZERO_RECT);
+    card.setBoxType(NSBoxType::Custom);
+    card.setTitlePosition(NSTitlePosition::NoTitle);
+    card.setCornerRadius(10.0);
+    card.setBorderWidth(1.0);
+    card.setBorderColor(&NSColor::separatorColor());
+    card.setFillColor(&NSColor::controlBackgroundColor());
+    card.setContentViewMargins(NSSize::new(0.0, 0.0));
+    card.setTranslatesAutoresizingMaskIntoConstraints(false);
 
     let inner = NSStackView::new(mtm);
     inner.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     inner.setAlignment(NSLayoutAttribute::Leading);
-    inner.setSpacing(10.0);
+    inner.setSpacing(12.0);
+    inner.setDetachesHiddenViews(true);
     inner.setTranslatesAutoresizingMaskIntoConstraints(false);
 
-    box_view.setContentView(Some(&inner));
-    parent.addArrangedSubview(&box_view);
-    box_view
-        .widthAnchor()
-        .constraintEqualToAnchor_constant(&parent.widthAnchor(), -40.0)
-        .setActive(true);
+    // Attach inner with explicit Auto Layout edge constraints so NSBox grows to fit its content.
+    if let Some(cv) = card.contentView() {
+        cv.addSubview(&inner);
+        inner
+            .topAnchor()
+            .constraintEqualToAnchor_constant(&cv.topAnchor(), 14.0)
+            .setActive(true);
+        inner
+            .bottomAnchor()
+            .constraintEqualToAnchor_constant(&cv.bottomAnchor(), -14.0)
+            .setActive(true);
+        inner
+            .leadingAnchor()
+            .constraintEqualToAnchor_constant(&cv.leadingAnchor(), 16.0)
+            .setActive(true);
+        inner
+            .trailingAnchor()
+            .constraintEqualToAnchor_constant(&cv.trailingAnchor(), -16.0)
+            .setActive(true);
+    } else {
+        card.addSubview(&inner);
+        inner
+            .topAnchor()
+            .constraintEqualToAnchor_constant(&card.topAnchor(), 14.0)
+            .setActive(true);
+        inner
+            .bottomAnchor()
+            .constraintEqualToAnchor_constant(&card.bottomAnchor(), -14.0)
+            .setActive(true);
+        inner
+            .leadingAnchor()
+            .constraintEqualToAnchor_constant(&card.leadingAnchor(), 16.0)
+            .setActive(true);
+        inner
+            .trailingAnchor()
+            .constraintEqualToAnchor_constant(&card.trailingAnchor(), -16.0)
+            .setActive(true);
+    }
+
+    parent.addArrangedSubview(&card);
+    pin_horizontal(&card, parent);
     parent.setCustomSpacing_afterView(6.0, &heading);
 
     inner
@@ -838,32 +1046,81 @@ fn add_labeled_row(
     subtitle: &str,
     control: &NSView,
 ) {
-    let row = NSStackView::new(mtm);
-    row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    row.setAlignment(NSLayoutAttribute::CenterY);
-    row.setSpacing(12.0);
+    let row = NSView::initWithFrame(NSView::alloc(mtm), ZERO_RECT);
     row.setTranslatesAutoresizingMaskIntoConstraints(false);
 
-    let labels = NSStackView::new(mtm);
-    labels.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-    labels.setAlignment(NSLayoutAttribute::Leading);
-    labels.setSpacing(2.0);
-    labels.setTranslatesAutoresizingMaskIntoConstraints(false);
-
     let title_lbl = NSTextField::labelWithString(&NSString::from_str(title), mtm);
+    title_lbl.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+    title_lbl.setTextColor(Some(&NSColor::labelColor()));
+    title_lbl.setTranslatesAutoresizingMaskIntoConstraints(false);
+
     let sub_lbl = NSTextField::wrappingLabelWithString(&NSString::from_str(subtitle), mtm);
     sub_lbl.setFont(Some(&NSFont::systemFontOfSize(11.0)));
     sub_lbl.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    sub_lbl.setTranslatesAutoresizingMaskIntoConstraints(false);
+    sub_lbl.setContentCompressionResistancePriority_forOrientation(
+        250.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
 
-    labels.addArrangedSubview(&title_lbl);
-    labels.addArrangedSubview(&sub_lbl);
+    control.setContentHuggingPriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    control.setContentCompressionResistancePriority_forOrientation(
+        750.0,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
 
-    row.addArrangedSubview(&labels);
-    row.addArrangedSubview(control);
-    parent.addArrangedSubview(&row);
-    row.widthAnchor()
-        .constraintEqualToAnchor(&parent.widthAnchor())
+    row.addSubview(&title_lbl);
+    row.addSubview(&sub_lbl);
+    row.addSubview(control);
+
+    title_lbl
+        .topAnchor()
+        .constraintEqualToAnchor(&row.topAnchor())
         .setActive(true);
+    title_lbl
+        .leadingAnchor()
+        .constraintEqualToAnchor(&row.leadingAnchor())
+        .setActive(true);
+    title_lbl
+        .trailingAnchor()
+        .constraintLessThanOrEqualToAnchor_constant(&control.leadingAnchor(), -16.0)
+        .setActive(true);
+
+    sub_lbl
+        .topAnchor()
+        .constraintEqualToAnchor_constant(&title_lbl.bottomAnchor(), 2.0)
+        .setActive(true);
+    sub_lbl
+        .leadingAnchor()
+        .constraintEqualToAnchor(&row.leadingAnchor())
+        .setActive(true);
+    sub_lbl
+        .trailingAnchor()
+        .constraintLessThanOrEqualToAnchor_constant(&control.leadingAnchor(), -16.0)
+        .setActive(true);
+    sub_lbl
+        .bottomAnchor()
+        .constraintLessThanOrEqualToAnchor(&row.bottomAnchor())
+        .setActive(true);
+
+    control
+        .trailingAnchor()
+        .constraintEqualToAnchor(&row.trailingAnchor())
+        .setActive(true);
+    control
+        .centerYAnchor()
+        .constraintEqualToAnchor(&row.centerYAnchor())
+        .setActive(true);
+
+    row.heightAnchor()
+        .constraintGreaterThanOrEqualToConstant(36.0)
+        .setActive(true);
+
+    parent.addArrangedSubview(&row);
+    pin_horizontal(&row, parent);
 }
 
 fn add_text_editor(
@@ -875,7 +1132,8 @@ fn add_text_editor(
     let lbl = NSTextField::labelWithString(&NSString::from_str(title), mtm);
     parent.addArrangedSubview(&lbl);
 
-    let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), ZERO_RECT);
+    let init_rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(460.0, height));
+    let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), init_rect);
     scroll.setHasVerticalScroller(true);
     scroll.setBorderType(NSBorderType::BezelBorder);
     scroll.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -884,27 +1142,42 @@ fn add_text_editor(
         .constraintEqualToConstant(height)
         .setActive(true);
 
-    let tv = NSTextView::initWithFrame(
-        NSTextView::alloc(mtm),
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(460.0, height)),
-    );
+    let tv = NSTextView::initWithFrame(NSTextView::alloc(mtm), init_rect);
     tv.setRichText(false);
     tv.setAllowsUndo(true);
+    tv.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+    tv.setTextColor(Some(&NSColor::textColor()));
+    tv.setBackgroundColor(&NSColor::textBackgroundColor());
+    tv.setDrawsBackground(true);
+    tv.setTextContainerInset(NSSize::new(6.0, 6.0));
     tv.setAutomaticQuoteSubstitutionEnabled(false);
     tv.setAutomaticDashSubstitutionEnabled(false);
     tv.setMinSize(NSSize::new(0.0, height));
     tv.setMaxSize(NSSize::new(f64::MAX, f64::MAX));
     tv.setVerticallyResizable(true);
     tv.setHorizontallyResizable(false);
+    tv.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    if let Some(tc) = unsafe { tv.textContainer() } {
+        tc.setWidthTracksTextView(true);
+        tc.setContainerSize(NSSize::new(460.0, f64::MAX));
+    }
 
     scroll.setDocumentView(Some(&tv));
     parent.addArrangedSubview(&scroll);
-    scroll
-        .widthAnchor()
-        .constraintEqualToAnchor(&parent.widthAnchor())
-        .setActive(true);
+    pin_horizontal(&scroll, parent);
 
     tv
+}
+
+fn pin_horizontal(child: &NSView, parent: &NSView) {
+    child
+        .leadingAnchor()
+        .constraintEqualToAnchor(&parent.leadingAnchor())
+        .setActive(true);
+    child
+        .trailingAnchor()
+        .constraintEqualToAnchor(&parent.trailingAnchor())
+        .setActive(true);
 }
 
 fn make_button(mtm: MainThreadMarker, title: &str, key_equiv: &str) -> Retained<NSButton> {
