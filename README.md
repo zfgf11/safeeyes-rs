@@ -119,6 +119,36 @@ cargo build --release
 cargo run --release
 ```
 
+#### One-Liner Install + LaunchAgent Service (macOS)
+
+Builds via Cargo, installs `safeeyes-rs`, and starts a `launchd` user LaunchAgent (`~/Library/LaunchAgents/io.github.zfgf11.safeeyes_rs.plist`) so it starts automatically on login:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/macos/packaging/macos/install.sh | bash
+```
+
+From a local checkout, or to uninstall:
+
+```bash
+./packaging/macos/install.sh
+# or uninstall binary + LaunchAgent:
+curl -fsSL https://raw.githubusercontent.com/zfgf11/safeeyes-rs/macos/packaging/macos/install.sh | bash -s -- --uninstall
+```
+
+#### Homebrew Formula (`brew services`)
+
+Install from this repository's [Formula/safeeyes-rs.rb](Formula/safeeyes-rs.rb) and manage it with `brew services`:
+
+```bash
+brew tap zfgf11/safeeyes-rs https://github.com/zfgf11/safeeyes-rs.git && git -C "$(brew --repo zfgf11/safeeyes-rs)" checkout macos && brew install zfgf11/safeeyes-rs/safeeyes-rs && brew services start safeeyes-rs
+```
+
+Or from a local checkout:
+
+```bash
+brew tap zfgf11/safeeyes-rs "$PWD" && brew install zfgf11/safeeyes-rs/safeeyes-rs && brew services start safeeyes-rs
+```
+
 ## Configuration
 
 On first launch, `safeeyes-rs` creates the default configuration and starter Focus Modes:
