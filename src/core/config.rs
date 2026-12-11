@@ -476,8 +476,10 @@ impl Config {
         let existing = match fs::read_to_string(path) {
             Ok(content) => content,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let mut cfg = Self::default();
-                cfg.timer_mode = mode;
+                let cfg = Self {
+                    timer_mode: mode,
+                    ..Self::default()
+                };
                 Self::write_config_file(path, &cfg)?;
                 return Ok(());
             }
