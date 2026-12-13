@@ -136,6 +136,8 @@ struct SettingsWidgets {
     timer_mode: Retained<NSPopUpButton>,
     idle_pause_secs: Retained<NSTextField>,
     idle_reset_secs: Retained<NSTextField>,
+    pause_on_fullscreen: Retained<NSButton>,
+    excluded_apps: Retained<NSTextField>,
     enable_sound: Retained<NSButton>,
     short_exercises: Retained<NSTextView>,
     long_exercises: Retained<NSTextView>,
@@ -159,6 +161,13 @@ impl SettingsWidgets {
         });
         set_u64(&self.idle_pause_secs, cfg.idle_pause_seconds);
         set_u64(&self.idle_reset_secs, cfg.idle_reset_seconds);
+        self.pause_on_fullscreen.setState(if cfg.pause_on_fullscreen {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
+        self.excluded_apps
+            .setStringValue(&NSString::from_str(&cfg.excluded_apps.join(", ")));
         self.enable_sound.setState(if cfg.enable_sound {
             NSControlStateValueOn
         } else {
@@ -198,6 +207,16 @@ impl SettingsWidgets {
             read_u64(&self.idle_pause_secs, base.idle_pause_seconds, 0, 3600);
         cfg.idle_reset_seconds =
             read_u64(&self.idle_reset_secs, base.idle_reset_seconds, 0, 3600);
+        cfg.pause_on_fullscreen = self.pause_on_fullscreen.state() == NSControlStateValueOn;
+        cfg.excluded_apps = self
+            .excluded_apps
+            .stringValue()
+            .to_string()
+            .split([',', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
         cfg.enable_sound = self.enable_sound.state() == NSControlStateValueOn;
         cfg.short_break_exercises = read_lines(&self.short_exercises);
         cfg.long_break_exercises = read_lines(&self.long_exercises);
@@ -624,6 +643,31 @@ fn build_settings_window(
         "Idle reset threshold (seconds)",
         "Inactivity after which break interval resets on return",
     );
+    let pause_on_fullscreen = unsafe {
+        NSButton::checkboxWithTitle_target_action(
+            ns_string!("Pause while frontmost app is fullscreen"),
+            None,
+            None,
+            mtm,
+        )
+    };
+    idle_inner.addArrangedSubview(&pause_on_fullscreen);
+    let excluded_apps = NSTextField::initWithFrame(NSTextField::alloc(mtm), ZERO_RECT);
+    excluded_apps.setEditable(true);
+    excluded_apps.setBezeled(true);
+    excluded_apps.setPlaceholderString(Some(ns_string!("e.g. chiaki-ng, Steam")));
+    excluded_apps.setTranslatesAutoresizingMaskIntoConstraints(false);
+    excluded_apps
+        .widthAnchor()
+        .constraintEqualToConstant(210.0)
+        .setActive(true);
+    add_labeled_row(
+        mtm,
+        &idle_inner,
+        "Excluded apps",
+        "Comma-separated app names/bundle IDs (e.g. chiaki-ng)",
+        &excluded_apps,
+    );
 
     // Audio section
     let audio_inner = add_section(mtm, &stack, "Audio");
@@ -774,6 +818,8 @@ fn build_settings_window(
         timer_mode,
         idle_pause_secs,
         idle_reset_secs,
+        pause_on_fullscreen,
+        excluded_apps,
         enable_sound,
         short_exercises,
         long_exercises,

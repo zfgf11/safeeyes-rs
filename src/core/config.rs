@@ -87,6 +87,10 @@ pub struct Config {
     pub start_sound_path: Option<String>,
     /// Optional custom audio file path played when a break completes.
     pub end_sound_path: Option<String>,
+    /// Pause break countdown while the frontmost app is in fullscreen.
+    pub pause_on_fullscreen: bool,
+    /// App names or bundle IDs that pause breaks while running (e.g. `chiaki-ng`).
+    pub excluded_apps: Vec<String>,
     /// Prompts cycled during short breaks.
     pub short_break_exercises: Vec<String>,
     /// Prompts cycled during long breaks.
@@ -109,6 +113,8 @@ impl Default for Config {
             enable_sound: true,
             start_sound_path: None,
             end_sound_path: None,
+            pause_on_fullscreen: false,
+            excluded_apps: Vec::new(),
             short_break_exercises: vec![
                 "Look at something at least 6 meters away".to_string(),
                 "Close your eyes tightly, then relax and blink slowly".to_string(),
@@ -446,6 +452,12 @@ impl Config {
         if self.idle_pause_seconds > 0 && self.idle_reset_seconds < self.idle_pause_seconds {
             self.idle_reset_seconds = self.idle_pause_seconds;
         }
+        self.excluded_apps = self
+            .excluded_apps
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
         if self.short_break_exercises.is_empty() {
             self.short_break_exercises = Self::default().short_break_exercises;
         }

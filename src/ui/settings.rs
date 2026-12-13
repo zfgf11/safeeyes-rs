@@ -133,6 +133,8 @@ struct SettingsWidgets {
     timer_mode: DropDown,
     idle_pause_secs: SpinButton,
     idle_reset_secs: SpinButton,
+    pause_on_fullscreen: Switch,
+    excluded_apps: Entry,
     enable_sound: Switch,
     short_exercises: TextView,
     long_exercises: TextView,
@@ -161,6 +163,8 @@ impl SettingsWidgets {
             .set_value(cfg.idle_pause_seconds as f64);
         self.idle_reset_secs
             .set_value(cfg.idle_reset_seconds as f64);
+        self.pause_on_fullscreen.set_active(cfg.pause_on_fullscreen);
+        self.excluded_apps.set_text(&cfg.excluded_apps.join(", "));
         self.enable_sound.set_active(cfg.enable_sound);
         self.short_exercises
             .buffer()
@@ -186,6 +190,15 @@ impl SettingsWidgets {
         };
         cfg.idle_pause_seconds = self.idle_pause_secs.value_as_int().max(0) as u64;
         cfg.idle_reset_seconds = self.idle_reset_secs.value_as_int().max(0) as u64;
+        cfg.pause_on_fullscreen = self.pause_on_fullscreen.is_active();
+        cfg.excluded_apps = self
+            .excluded_apps
+            .text()
+            .split([',', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
         cfg.enable_sound = self.enable_sound.is_active();
         cfg.short_break_exercises = read_lines(&self.short_exercises);
         cfg.long_break_exercises = read_lines(&self.long_exercises);
@@ -348,6 +361,23 @@ fn build_settings_window(
         3600.0,
         30.0,
     );
+    let pause_on_fullscreen = Switch::new();
+    pause_on_fullscreen.set_valign(Align::Center);
+    add_widget_row(
+        &idle_box,
+        "Pause in fullscreen apps",
+        "Pause break countdown while frontmost app is fullscreen (macOS)",
+        &pause_on_fullscreen,
+    );
+    let excluded_apps = Entry::new();
+    excluded_apps.set_placeholder_text(Some("e.g. chiaki-ng, Steam"));
+    excluded_apps.set_valign(Align::Center);
+    add_widget_row(
+        &idle_box,
+        "Excluded apps",
+        "Comma-separated app names/IDs that pause breaks while running (macOS)",
+        &excluded_apps,
+    );
 
     // Audio
     let audio_box = build_section(&content, "Audio");
@@ -379,6 +409,8 @@ fn build_settings_window(
         timer_mode,
         idle_pause_secs,
         idle_reset_secs,
+        pause_on_fullscreen,
+        excluded_apps,
         enable_sound,
         short_exercises,
         long_exercises,

@@ -10,6 +10,7 @@ pub enum PauseReason {
     UserIdle,
     ScreenLocked,
     Suspended,
+    AppInhibited,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +69,7 @@ pub struct CoreState {
     skips_used: u32,
     is_locked_or_sleeping: bool,
     is_user_idle: bool,
+    is_app_inhibited: bool,
 }
 
 impl CoreState {
@@ -91,6 +93,7 @@ impl CoreState {
             skips_used: 0,
             is_locked_or_sleeping: false,
             is_user_idle: false,
+            is_app_inhibited: false,
         };
 
         let delay = state.compute_wait_delay(now);
@@ -146,6 +149,7 @@ impl CoreState {
                 PauseReason::UserIdle => "Paused (user idle)".to_string(),
                 PauseReason::ScreenLocked => "Paused (screen locked)".to_string(),
                 PauseReason::Suspended => "Paused (system suspended)".to_string(),
+                PauseReason::AppInhibited => "Paused (excluded app / fullscreen)".to_string(),
             },
             CorePhase::Disabled { reenable_wall, .. } => match reenable_wall {
                 Some(wall) => {
@@ -312,6 +316,14 @@ impl CoreState {
             };
             return vec![CoreEffect::CancelTimers, CoreEffect::RefreshTray];
         }
+        if self.is_app_inhibited {
+            self.phase = CorePhase::Paused {
+                reason: PauseReason::AppInhibited,
+                paused_at: now,
+                remaining_until_break: Duration::from_secs(self.config.interval_seconds()),
+            };
+            return vec![CoreEffect::CancelTimers, CoreEffect::RefreshTray];
+        }
         self.reset_to_waiting(now)
     }
 
@@ -410,6 +422,14 @@ impl CoreState {
             };
             return vec![CoreEffect::RefreshTray];
         }
+        if self.is_app_inhibited {
+            self.phase = CorePhase::Paused {
+                reason: PauseReason::AppInhibited,
+                paused_at: now,
+                remaining_until_break: Duration::from_secs(self.config.interval_seconds()),
+            };
+            return vec![CoreEffect::RefreshTray];
+        }
         self.skips_used = 0;
         self.reset_to_waiting(now)
     }
@@ -460,6 +480,57 @@ impl CoreState {
         );
 
         if idle_elapsed >= reset_threshold {
+            self.skips_used = 0;
+            self.reset_to_waiting(now)
+        } else {
+            self.resume_waiting_with_remaining(now, remaining_until_break)
+        }
+    }
+
+    pub fn on_app_inhibited(&mut self, now: Instant) -> Vec<CoreEffect> {
+        self.is_app_inhibited = true;
+        if !self.is_enabled() || self.is_locked_or_sleeping {
+            return Vec::new();
+        }
+        let CorePhase::Waiting { next_break_at, .. } = &self.phase else {
+            return Vec::new();
+        };
+        let remaining = next_break_at.saturating_duration_since(now);
+        self.phase = CorePhase::Paused {
+            reason: PauseReason::AppInhibited,
+            paused_at: now,
+            remaining_until_break: remaining,
+        };
+        vec![CoreEffect::CancelTimers, CoreEffect::RefreshTray]
+    }
+
+    pub fn on_app_uninhibited(&mut self, now: Instant) -> Vec<CoreEffect> {
+        self.is_app_inhibited = false;
+        if !self.is_enabled() || self.is_locked_or_sleeping {
+            return Vec::new();
+        }
+        let CorePhase::Paused {
+            reason: PauseReason::AppInhibited,
+            paused_at,
+            remaining_until_break,
+        } = self.phase
+        else {
+            return Vec::new();
+        };
+
+        if self.config.timer_mode == TimerMode::SmartPause && self.is_user_idle {
+            self.phase = CorePhase::Paused {
+                reason: PauseReason::UserIdle,
+                paused_at: now,
+                remaining_until_break,
+            };
+            return vec![CoreEffect::RefreshTray];
+        }
+
+        let elapsed = now.saturating_duration_since(paused_at);
+        if self.config.idle_reset_seconds > 0
+            && elapsed >= Duration::from_secs(self.config.idle_reset_seconds)
+        {
             self.skips_used = 0;
             self.reset_to_waiting(now)
         } else {
@@ -762,5 +833,34 @@ mod tests {
             e,
             CoreEffect::OpenBreakOverlay { plan, .. } if plan.kind == BreakKind::Long
         )));
+    }
+
+    #[test]
+    fn app_inhibit_pauses_and_resumes_or_resets() {
+        let cfg = Config {
+            short_break_interval_minutes: 10,
+            pre_break_warning_seconds: 10,
+            idle_reset_seconds: 180,
+            ..Default::default()
+        };
+        let t0 = Instant::now();
+        let (mut state, _) = CoreState::new(cfg, t0);
+
+        let t1 = t0 + Duration::from_secs(120);
+        let eff_inhibit = state.on_app_inhibited(t1);
+        assert!(eff_inhibit.contains(&CoreEffect::CancelTimers));
+        assert_eq!(state.tray_status_line(), "Paused (excluded app / fullscreen)");
+
+        // Short inhibit (30s < 180s) resumes remaining (~480s - 10s warning = 470s)
+        let t2 = t1 + Duration::from_secs(30);
+        let eff_res = state.on_app_uninhibited(t2);
+        assert!(eff_res.contains(&CoreEffect::ScheduleNextWakeup { delay_seconds: 470 }));
+
+        // Long inhibit (200s >= 180s) resets to full 600s - 10s = 590s
+        let t3 = t2 + Duration::from_secs(10);
+        state.on_app_inhibited(t3);
+        let t4 = t3 + Duration::from_secs(200);
+        let eff_reset = state.on_app_uninhibited(t4);
+        assert!(eff_reset.contains(&CoreEffect::ScheduleNextWakeup { delay_seconds: 590 }));
     }
 }

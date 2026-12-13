@@ -6,6 +6,9 @@ DEFAULT_REPO="https://github.com/zfgf11/safeeyes-rs.git"
 DEFAULT_BRANCH="main"
 PLIST_PATH="$HOME/Library/LaunchAgents/${LABEL}.plist"
 LOG_PATH="$HOME/Library/Logs/safeeyes-rs.log"
+APP_DIR="$HOME/Applications/SafeEyes.app"
+APP_BIN="${APP_DIR}/Contents/MacOS/safeeyes-rs"
+APP_INFO_PLIST="${APP_DIR}/Contents/Info.plist"
 
 INSTALL_SERVICE=1
 UNINSTALL=0
@@ -82,8 +85,9 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
     if [[ -e "$BIN_PATH" ]]; then
         rm -f "$BIN_PATH"
     fi
+    rm -rf "$APP_DIR"
 
-    echo "Uninstalled safeeyes-rs and removed LaunchAgent ($PLIST_PATH)."
+    echo "Uninstalled safeeyes-rs, removed $APP_DIR, and removed LaunchAgent ($PLIST_PATH)."
     echo "Preserved user configuration ($HOME/.config/safeeyes-rs) and logs ($LOG_PATH)."
     exit 0
 fi
@@ -134,12 +138,8 @@ if [[ ! -x "$BIN_PATH" ]]; then
 fi
 
 VERSION_OUT="$("$BIN_PATH" --version)"
+APP_VERSION="${VERSION_OUT##* }"
 echo "Installed: $VERSION_OUT ($BIN_PATH)"
-
-if [[ "$INSTALL_SERVICE" -eq 0 ]]; then
-    echo "Skipping LaunchAgent setup (--no-service)."
-    exit 0
-fi
 
 xml_escape() {
     local s="$1"
@@ -149,9 +149,54 @@ xml_escape() {
     printf '%s' "$s"
 }
 
+# Install a lightweight .app bundle on the internal SSD so Spotlight indexes SafeEyes
+# and LaunchAgent never fails at login if CARGO_HOME lives on an external volume.
+mkdir -p "${APP_DIR}/Contents/MacOS"
+install -m 755 "$BIN_PATH" "$APP_BIN"
+
+cat > "$APP_INFO_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>SafeEyes</string>
+    <key>CFBundleExecutable</key>
+    <string>safeeyes-rs</string>
+    <key>CFBundleIdentifier</key>
+    <string>${LABEL}</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>SafeEyes</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$(xml_escape "$APP_VERSION")</string>
+    <key>CFBundleVersion</key>
+    <string>$(xml_escape "$APP_VERSION")</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+EOF
+
+/usr/bin/plutil -lint "$APP_INFO_PLIST" >/dev/null
+touch "$APP_DIR"
+echo "App bundle: $APP_DIR"
+
+if [[ "$INSTALL_SERVICE" -eq 0 ]]; then
+    echo "Skipping LaunchAgent setup (--no-service)."
+    exit 0
+fi
+
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 
-ESCAPED_BIN="$(xml_escape "$BIN_PATH")"
+ESCAPED_BIN="$(xml_escape "$APP_BIN")"
 ESCAPED_LOG="$(xml_escape "$LOG_PATH")"
 
 cat > "$PLIST_PATH" <<EOF

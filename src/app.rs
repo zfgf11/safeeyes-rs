@@ -9,6 +9,7 @@ use tracing::{error, info, warn};
 use crate::core::config::{Config, DEFAULT_PROFILE_ID, FocusProfile, TimerMode};
 use crate::core::scheduler::{BreakKind, BreakPlan};
 use crate::core::state::{CoreEffect, CoreState, PauseReason};
+use crate::system::apps::{AppInhibitEvent, AppMonitorHandle, spawn_app_monitor};
 use crate::system::audio;
 use crate::system::idle::{IdleEvent, IdleWatcherHandle, spawn_idle_monitor};
 use crate::system::lock::lock_screen_async;
@@ -25,9 +26,13 @@ pub use platform_linux::run;
 pub use platform_macos::run;
 
 #[cfg(target_os = "linux")]
-use platform_linux::{PlatformTimer, open_path_in_desktop, quit_app, spawn_idle_with_gen};
+use platform_linux::{
+    PlatformTimer, open_path_in_desktop, quit_app, spawn_app_with_gen, spawn_idle_with_gen,
+};
 #[cfg(target_os = "macos")]
-use platform_macos::{PlatformTimer, open_path_in_desktop, quit_app, spawn_idle_with_gen};
+use platform_macos::{
+    PlatformTimer, open_path_in_desktop, quit_app, spawn_app_with_gen, spawn_idle_with_gen,
+};
 
 struct AppRuntime {
     #[cfg(target_os = "linux")]
@@ -46,6 +51,9 @@ struct AppRuntime {
     idle_watcher: Option<IdleWatcherHandle>,
     idle_tx: Sender<(u64, IdleEvent)>,
     idle_generation: u64,
+    app_monitor: Option<AppMonitorHandle>,
+    app_tx: Sender<(u64, AppInhibitEvent)>,
+    app_generation: u64,
     wait_timer: Option<PlatformTimer>,
     break_ticker: Option<PlatformTimer>,
     reenable_timer: Option<PlatformTimer>,
@@ -202,6 +210,9 @@ fn handle_tray_command(rt: &Rc<RefCell<AppRuntime>>, cmd: TrayCommand) {
                 r.overlay.close();
                 if let Some(watcher) = r.idle_watcher.take() {
                     watcher.stop();
+                }
+                if let Some(monitor) = r.app_monitor.take() {
+                    monitor.stop();
                 }
                 if let Some(tray) = r.tray_handle.take() {
                     tray.shutdown();
@@ -415,8 +426,12 @@ fn apply_new_config(
         let mut r = rt.borrow_mut();
         let old_idle_secs = r.core.config().idle_pause_seconds;
         let old_mode = r.core.config().timer_mode;
+        let old_fullscreen = r.core.config().pause_on_fullscreen;
+        let old_excluded = r.core.config().excluded_apps.clone();
         let new_idle_secs = new_cfg.idle_pause_seconds;
         let new_mode = new_cfg.timer_mode;
+        let new_fullscreen = new_cfg.pause_on_fullscreen;
+        let new_excluded = new_cfg.excluded_apps.clone();
         if let Some(path) = new_path {
             r.config_path = Some(path);
         }
@@ -433,7 +448,23 @@ fn apply_new_config(
             }
         }
 
-        r.core.update_config(new_cfg, now)
+        let mut extra_effects = Vec::new();
+        if old_fullscreen != new_fullscreen || old_excluded != new_excluded {
+            if let Some(monitor) = r.app_monitor.take() {
+                monitor.stop();
+            }
+            r.app_generation = r.app_generation.saturating_add(1);
+            let generation = r.app_generation;
+            let tx = r.app_tx.clone();
+            r.app_monitor = spawn_app_with_gen(new_fullscreen, new_excluded, generation, &tx);
+            if r.app_monitor.is_none() {
+                extra_effects = r.core.on_app_uninhibited(now);
+            }
+        }
+
+        let mut effects = r.core.update_config(new_cfg, now);
+        effects.extend(extra_effects);
+        effects
     };
 
     apply_effects(rt, effects);
@@ -464,6 +495,22 @@ fn handle_idle_event(rt: &Rc<RefCell<AppRuntime>>, generation: u64, ev: IdleEven
         match ev {
             IdleEvent::Idled => r.core.on_user_idled(now),
             IdleEvent::Resumed => r.core.on_user_resumed(now),
+        }
+    };
+    apply_effects(rt, effects);
+}
+
+fn handle_app_inhibit_event(rt: &Rc<RefCell<AppRuntime>>, generation: u64, ev: AppInhibitEvent) {
+    let now = Instant::now();
+    let effects = {
+        let mut r = rt.borrow_mut();
+        if generation != r.app_generation {
+            return;
+        }
+        info!("app inhibit event: {ev:?}");
+        match ev {
+            AppInhibitEvent::Inhibited => r.core.on_app_inhibited(now),
+            AppInhibitEvent::Uninhibited => r.core.on_app_uninhibited(now),
         }
     };
     apply_effects(rt, effects);
@@ -668,6 +715,7 @@ mod platform_linux {
         let (tray_tx, tray_rx) = async_channel::unbounded::<TrayCommand>();
         let (session_tx, session_rx) = async_channel::unbounded::<SessionEvent>();
         let (idle_tx, idle_rx) = async_channel::unbounded::<(u64, IdleEvent)>();
+        let (app_inhibit_tx, app_inhibit_rx) = async_channel::unbounded::<(u64, AppInhibitEvent)>();
         let (overlay_tx, overlay_rx) = async_channel::unbounded::<OverlayAction>();
         let (settings_tx, settings_rx) = async_channel::unbounded::<SettingsAction>();
 
@@ -691,6 +739,12 @@ mod platform_linux {
         } else {
             None
         };
+        let app_monitor = spawn_app_with_gen(
+            config.pause_on_fullscreen,
+            config.excluded_apps.clone(),
+            1,
+            &app_inhibit_tx,
+        );
 
         let runtime = Rc::new(RefCell::new(AppRuntime {
             app: app.clone(),
@@ -707,6 +761,9 @@ mod platform_linux {
             idle_watcher,
             idle_tx,
             idle_generation: 1,
+            app_monitor,
+            app_tx: app_inhibit_tx,
+            app_generation: 1,
             wait_timer: None,
             break_ticker: None,
             reenable_timer: None,
@@ -743,6 +800,14 @@ mod platform_linux {
         {
             let rt = Rc::clone(&runtime);
             main_ctx.spawn_local(async move {
+                while let Ok((generation, ev)) = app_inhibit_rx.recv().await {
+                    handle_app_inhibit_event(&rt, generation, ev);
+                }
+            });
+        }
+        {
+            let rt = Rc::clone(&runtime);
+            main_ctx.spawn_local(async move {
                 while let Ok(action) = overlay_rx.recv().await {
                     handle_overlay_action(&rt, action);
                 }
@@ -770,6 +835,26 @@ mod platform_linux {
         }
         let (raw_tx, raw_rx) = async_channel::unbounded::<IdleEvent>();
         let handle = spawn_idle_monitor(idle_pause_seconds, raw_tx)?;
+
+        let forwarded_tx = outer_tx.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while let Ok(ev) = raw_rx.recv().await {
+                if forwarded_tx.send((generation, ev)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Some(handle)
+    }
+
+    pub fn spawn_app_with_gen(
+        pause_on_fullscreen: bool,
+        excluded_apps: Vec<String>,
+        generation: u64,
+        outer_tx: &Sender<(u64, AppInhibitEvent)>,
+    ) -> Option<AppMonitorHandle> {
+        let (raw_tx, raw_rx) = async_channel::unbounded::<AppInhibitEvent>();
+        let handle = spawn_app_monitor(pause_on_fullscreen, excluded_apps, raw_tx)?;
 
         let forwarded_tx = outer_tx.clone();
         glib::MainContext::default().spawn_local(async move {
@@ -831,6 +916,7 @@ mod platform_macos {
         Tray(TrayCommand),
         Session(SessionEvent),
         Idle(u64, IdleEvent),
+        AppInhibit(u64, AppInhibitEvent),
         Overlay(OverlayAction),
         Settings(SettingsAction),
     }
@@ -941,6 +1027,7 @@ mod platform_macos {
         let (tray_tx, tray_rx) = async_channel::unbounded::<TrayCommand>();
         let (session_tx, session_rx) = async_channel::unbounded::<SessionEvent>();
         let (idle_tx, idle_rx) = async_channel::unbounded::<(u64, IdleEvent)>();
+        let (app_inhibit_tx, app_inhibit_rx) = async_channel::unbounded::<(u64, AppInhibitEvent)>();
         let (overlay_tx, overlay_rx) = async_channel::unbounded::<OverlayAction>();
         let (settings_tx, settings_rx) = async_channel::unbounded::<SettingsAction>();
 
@@ -964,6 +1051,12 @@ mod platform_macos {
         } else {
             None
         };
+        let app_monitor = spawn_app_with_gen(
+            config.pause_on_fullscreen,
+            config.excluded_apps.clone(),
+            1,
+            &app_inhibit_tx,
+        );
 
         let runtime = Rc::new(RefCell::new(AppRuntime {
             config_path,
@@ -978,6 +1071,9 @@ mod platform_macos {
             idle_watcher,
             idle_tx,
             idle_generation: 1,
+            app_monitor,
+            app_tx: app_inhibit_tx,
+            app_generation: 1,
             wait_timer: None,
             break_ticker: None,
             reenable_timer: None,
@@ -1001,6 +1097,12 @@ mod platform_macos {
         spawn_forwarder("safeeyes-fw-idle", idle_rx, event_tx.clone(), |(g, ev)| {
             RuntimeEvent::Idle(g, ev)
         });
+        spawn_forwarder(
+            "safeeyes-fw-app",
+            app_inhibit_rx,
+            event_tx.clone(),
+            |(g, ev)| RuntimeEvent::AppInhibit(g, ev),
+        );
         spawn_forwarder(
             "safeeyes-fw-overlay",
             overlay_rx,
@@ -1065,6 +1167,7 @@ mod platform_macos {
                 RuntimeEvent::Tray(cmd) => handle_tray_command(&rt, cmd),
                 RuntimeEvent::Session(sev) => handle_session_event(&rt, sev),
                 RuntimeEvent::Idle(gen_id, iev) => handle_idle_event(&rt, gen_id, iev),
+                RuntimeEvent::AppInhibit(gen_id, aev) => handle_app_inhibit_event(&rt, gen_id, aev),
                 RuntimeEvent::Overlay(act) => handle_overlay_action(&rt, act),
                 RuntimeEvent::Settings(act) => handle_settings_action(&rt, act),
             }
@@ -1094,6 +1197,31 @@ mod platform_macos {
             })
         {
             warn!("failed to spawn idle generation forwarder: {err}");
+        }
+        Some(handle)
+    }
+
+    pub fn spawn_app_with_gen(
+        pause_on_fullscreen: bool,
+        excluded_apps: Vec<String>,
+        generation: u64,
+        outer_tx: &Sender<(u64, AppInhibitEvent)>,
+    ) -> Option<AppMonitorHandle> {
+        let (raw_tx, raw_rx) = async_channel::unbounded::<AppInhibitEvent>();
+        let handle = spawn_app_monitor(pause_on_fullscreen, excluded_apps, raw_tx)?;
+
+        let forwarded_tx = outer_tx.clone();
+        if let Err(err) = std::thread::Builder::new()
+            .name("safeeyes-app-gen".to_string())
+            .spawn(move || {
+                while let Ok(ev) = raw_rx.recv_blocking() {
+                    if forwarded_tx.send_blocking((generation, ev)).is_err() {
+                        break;
+                    }
+                }
+            })
+        {
+            warn!("failed to spawn app monitor forwarder: {err}");
         }
         Some(handle)
     }
